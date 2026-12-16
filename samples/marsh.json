@@ -1,0 +1,108 @@
+{
+ "id": "sample-marsh",
+ "title": "Sample: The Tide Clock",
+ "passageTitle": "The Tide Clock",
+ "author": "MCSS sample text",
+ "passage": "Twice a day, the salt marsh behind Darien floods. The Atlantic pushes water up the creeks, and the cordgrass slowly disappears under the rising tide.\n\nWhen the water pulls back, the mud flats come alive. Fiddler crabs crawl out of their burrows and wave one oversized claw. Wading birds step carefully through the shallows, hunting for small fish trapped in the pools.\n\nScientists call the marsh a nursery because so many young animals grow up there. Shrimp, crabs, and fish hide in the grass until they are large enough to survive in the open ocean.",
+ "settings": {
+  "numberParagraphs": true,
+  "allowCheck": true,
+  "showAnswers": true,
+  "showScore": true,
+  "partialCredit": true
+ },
+ "items": [
+  {
+   "id": "i1",
+   "type": "dropdown",
+   "prompt": "Choose the words that best complete the sentences.",
+   "text": "The marsh floods {{twice|once|three times}} a day. Young animals hide in the grass until they are {{large|hungry|tired}} enough to survive.",
+   "standard": "ELAGSE6RI1",
+   "dok": "1",
+   "points": 2
+  },
+  {
+   "id": "i2",
+   "type": "hottext",
+   "prompt": "Which sentence best supports the idea that the marsh is a nursery?",
+   "text": "[[Twice a day, the salt marsh behind Darien floods.]] [[*Shrimp, crabs, and fish hide in the grass until they are large enough to survive in the open ocean.]] [[Wading birds step carefully through the shallows.]]",
+   "max": 0,
+   "standard": "ELAGSE6RI1",
+   "dok": "2",
+   "points": 1
+  },
+  {
+   "id": "i3",
+   "type": "order",
+   "prompt": "Put the events in the order they happen.",
+   "list": [
+    "Water pushes up the creeks",
+    "The cordgrass disappears",
+    "The water pulls back",
+    "Fiddler crabs crawl out"
+   ],
+   "standard": "ELAGSE6RI3",
+   "dok": "2",
+   "points": 1
+  },
+  {
+   "id": "i4",
+   "type": "sort",
+   "prompt": "Sort each animal by what it does in the passage.",
+   "groups": [
+    {
+     "name": "Hides in the grass",
+     "cards": [
+      "Shrimp",
+      "Fish"
+     ]
+    },
+    {
+     "name": "Hunts in the shallows",
+     "cards": [
+      "Wading birds"
+     ]
+    }
+   ],
+   "extras": [
+    "Dolphins"
+   ],
+   "standard": "ELAGSE6RI3",
+   "dok": "2",
+   "points": 1
+  },
+  {
+   "id": "i5",
+   "type": "match",
+   "prompt": "Match each word to its meaning.",
+   "pairs": [
+    {
+     "left": "burrow",
+     "right": "a hole an animal digs"
+    },
+    {
+     "left": "shallows",
+     "right": "water that is not deep"
+    }
+   ],
+   "extras": [
+    "a type of bird"
+   ],
+   "standard": "ELAGSE6L4",
+   "dok": "1",
+   "points": 1
+  },
+  {
+   "id": "i6",
+   "type": "fixit",
+   "prompt": "Find and fix the mistakes.",
+   "text": "The fiddler crabs {{waves=>wave}} one claw. {{There=>Their}} burrows are in the mud.",
+   "showCount": true,
+   "standard": "ELAGSE6L1",
+   "dok": "1",
+   "points": 2
+  }
+ ],
+ "versions": {},
+ "updated": 1
+}
