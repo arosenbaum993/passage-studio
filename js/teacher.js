@@ -1,9 +1,9 @@
 import {
   TYPES, newActivity, newItem, loadAll, saveAll, getActivity, putActivity, deleteActivity,
   publicActivity, fingerprint, studentLink, readResultsCode, scoreItem, pointsEarned, totalPoints,
-  parseDropdown, parseHottext, parseFixit, dragModel, wrapSentences, paragraphs, esc, uid, allItems, proofItem,
+  parseDropdown, parseHottext, parseFixit, dragModel, wrapSentences, paragraphs, esc, uid, allItems, proofItem, migrate,
 } from './core.js';
-import { CATS, newProof, segments, snap, candidates, jumble, countByCat } from './proof.js';
+import { CATS, MODES, newProof, snap, candidates, countByCat, autoBuild, optionsFor, paraRanges, paraOf } from './proof.js';
 import { renderItem, answerKey } from './render.js';
 
 const app = document.getElementById('app');
@@ -55,7 +55,7 @@ function library() {
     : `<div class="panel empty-state"><h2>No passage sets yet</h2><p class="muted">Start one, paste a passage, and add items.</p><div class="row" style="justify-content:center"><button class="btn" id="sample">Try a sample set</button><button class="btn primary" id="new2">+ New passage set</button></div></div>`}
   </div>
   <div class="footer">Passage Studio · built for McIntosh County Schools by Alicia Rosenbaum</div>`;
-  const create = () => { const a = newActivity(); putActivity(a); location.hash = `#/edit/${a.id}`; };
+  const create = () => createModal();
   app.querySelector('#new')?.addEventListener('click', create);
   app.querySelector('#new2')?.addEventListener('click', create);
   app.querySelector('#sample')?.addEventListener('click', async () => {
@@ -90,8 +90,10 @@ function download(name, text, type = 'application/json') {
 function editor(id) {
   const act = getActivity(id);
   if (!act) { location.hash = '#/'; return; }
-  act.proof = act.proof || newProof();
+  act.proof = act.proof || newProof(); migrate(act);
   const pf = act.proof;
+  pf.decoys = pf.decoys || []; pf.modes = pf.modes || {}; pf.prompts = pf.prompts || {};
+  pf.useModes = pf.useModes || { fix: true, dropdown: true, hot: true }; pf.perPara = pf.perPara || 2;
   let saveTimer;
   const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => putActivity(act), 250); };
   const s = act.settings;
@@ -113,35 +115,30 @@ function editor(id) {
           <div class="ptool">
             <div class="seg" role="tablist">
               <button class="seg-b" data-mode="edit">✎ Edit text</button>
-              <button class="seg-b" data-mode="plant">Plant mistakes</button>
+              <button class="seg-b" data-mode="plant">Questions & mistakes</button>
             </div>
             <span class="muted ptip" style="font-size:14px"></span>
           </div>
           <div class="pwrap"></div>
         </div>
-        <div class="panel add-bar"><strong style="margin-right:6px">Add a question:</strong>
-          ${Object.entries(TYPES).filter(([k]) => k !== 'proof').map(([k, t]) => `<button class="btn small" data-add="${k}">${t.icon} ${t.label}</button>`).join('')}
+        <div class="panel add-bar"><strong style="margin-right:6px">Add a question below the passage:</strong>
+          ${Object.entries(TYPES).filter(([k]) => !['proof', 'pfix', 'pdropdown', 'phot'].includes(k)).map(([k, t]) => `<button class="btn small" data-add="${k}">${t.icon} ${t.label}</button>`).join('')}
         </div>
         <div id="items" class="items-col"></div>
       </section>
       <aside class="side-col">
         <div class="panel side">
-          <h3>Mistakes to plant</h3>
-          <label class="check" style="margin-top:10px"><input type="checkbox" id="pon" ${pf.on ? 'checked' : ''}> Students proofread the passage (question 1)</label>
+          <h3>Build from the passage</h3>
+          <p class="muted" style="font-size:13px;margin:4px 0 8px">Rebuild plants new mistakes and turns paragraphs into questions, rotating through the types you check.</p>
+          <div class="modes-pick">${['fix', 'dropdown', 'hot'].map(m => `<label class="check" style="margin:4px 0"><input type="checkbox" data-um="${m}" ${pf.useModes[m] ? 'checked' : ''}> ${MODES[m].label}</label>`).join('')}</div>
           <div class="row" style="margin:10px 0">
-            <input type="number" id="pcount" min="1" max="40" value="${pf.count || 6}" style="width:76px" aria-label="How many mistakes">
-            <button class="btn primary" id="jumble" title="Plant mistakes automatically">⤮ Jumble</button>
-            <button class="btn small ghost danger" id="pclear">Clear all</button>
+            <label style="font-size:14px">Mistakes per paragraph <input type="number" id="pper" min="1" max="6" value="${pf.perPara}" style="width:64px;margin-left:6px"></label>
           </div>
-          <div class="cats"></div>
-          <p class="muted" style="font-size:13px;margin:8px 0 0">Jumble picks mistakes from the checked categories and spreads them through the passage. Or highlight words in the passage to plant one yourself.</p>
-          <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;font-size:14px">Question settings</summary>
-            <label class="field">Directions students see</label>
-            <input type="text" id="pprompt" value="${esc(pf.prompt || 'Find and fix the mistakes in the passage.')}">
+          <div class="row"><button class="btn primary" id="jumble">⤮ Rebuild</button><button class="btn small ghost danger" id="pclear">Clear all</button></div>
+          <div class="cats" style="margin-top:10px"></div>
+          <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;font-size:14px">Standard and DOK for passage questions</summary>
             <div class="row" style="margin-top:8px"><input type="text" id="pstd" placeholder="Standard (e.g., ELAGSE8L1)" value="${esc(pf.standard || '')}" style="flex:1">
               <select class="input" id="pdok" style="width:90px">${['', '1', '2', '3'].map(d => `<option value="${d}" ${String(pf.dok || '') === d ? 'selected' : ''}>${d ? 'DOK ' + d : 'DOK'}</option>`).join('')}</select></div>
-            <label class="check"><input type="checkbox" id="pshow" ${pf.showCount !== false ? 'checked' : ''}> Tell students how many mistakes there are</label>
-            <p class="muted" style="font-size:13px">Worth 1 point per mistake. Changing a correct word costs a point.</p>
           </details>
         </div>
         <div class="panel side">
@@ -166,47 +163,102 @@ function editor(id) {
   const $ = (q) => app.querySelector(q);
   const pwrap = $('.pwrap');
   let counts = null, countsFor = null;
+  const ALLC = { spelling: 1, usage: 1, grammar: 1, syntax: 1, punct: 1 };
 
   function drawCats() {
     if (countsFor !== act.passage) { counts = countByCat(act.passage); countsFor = act.passage; }
-    $('.cats').innerHTML = Object.entries(CATS).map(([k, c]) => `<label class="cat-row"><input type="checkbox" data-cat="${k}" ${pf.cats[k] ? 'checked' : ''}>
+    $('.cats').innerHTML = `<div style="font-weight:700;font-size:14px;margin-bottom:2px">Kinds of mistakes</div>` + Object.entries(CATS).map(([k, c]) => `<label class="cat-row"><input type="checkbox" data-cat="${k}" ${pf.cats[k] ? 'checked' : ''}>
       <span class="cat-ic cat-${k}">${c.icon}</span><span style="flex:1">${c.label}</span>
-      <span class="muted" style="font-size:13px">${pf.mistakes.filter(m => m.cat === k).length} planted · ${counts[k]} possible</span></label>`).join('');
+      <span class="muted" style="font-size:13px">${pf.mistakes.filter(m => m.cat === k).length} of ${counts[k]}</span></label>`).join('');
     $('.cats').querySelectorAll('[data-cat]').forEach(c => c.addEventListener('change', () => { pf.cats[c.dataset.cat] = c.checked; save(); }));
   }
+
+  const ranges = () => paraRanges(act.passage);
+  const paraFor = (pos) => paraOf(ranges(), pos);
 
   function drawPassage() {
     app.querySelectorAll('.seg-b').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
     closePop();
     if (mode === 'edit') {
-      $('.ptip').textContent = pf.mistakes.length ? 'Type the correct version. Planted mistakes move with their words.' : 'Paste or type the correct passage. A blank line starts a new paragraph.';
-      pwrap.innerHTML = `<textarea id="passage" class="ptext" placeholder="Paste or type your passage here. Make sure it has no spelling or grammar mistakes: this is the correct version that students' work is checked against.">${esc(act.passage)}</textarea>`;
+      $('.ptip').textContent = 'Paste or type the correct passage. A blank line starts a new paragraph.';
+      pwrap.innerHTML = `<textarea id="passage" class="ptext" placeholder="Paste or type your passage here. Make sure it has no spelling or grammar mistakes: this is the correct version students' work is checked against.">${esc(act.passage)}</textarea>`;
       const ta = pwrap.querySelector('textarea');
       const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.max(260, ta.scrollHeight + 4) + 'px'; };
       let before = act.passage;
       ta.addEventListener('input', () => { fit(); act.passage = ta.value; save(); });
-      ta.addEventListener('change', () => { pf.mistakes = relocate(before, act.passage, pf.mistakes); before = act.passage; save(); drawCats(); });
+      ta.addEventListener('change', () => { textChanged(before, act.passage); before = act.passage; save(); drawCats(); });
       fit();
       return;
     }
     if (!act.passage.trim()) { pwrap.innerHTML = '<p class="muted" style="padding:30px;text-align:center">Add your passage in Edit text first.</p>'; $('.ptip').textContent = ''; return; }
-    $('.ptip').textContent = 'Highlight text to add a mistake. Click a mistake to change or remove it.';
-    pwrap.innerHTML = `<div class="plant" id="plant">${segments(act.passage, pf.mistakes).map(g => g.mi != null
-      ? `<span class="pm cat-${pf.mistakes[g.mi].cat || 'custom'}" data-mi="${g.mi}" tabindex="0" role="button" title="Correct: ${esc(act.passage.slice(g.s, g.e))}"><span class="pm-badge" aria-hidden="true">${CATS[pf.mistakes[g.mi].cat]?.icon || '✎'}</span>${esc(g.text)}</span>`
-      : `<span data-s="${g.s}">${esc(g.text)}</span>`).join('')}</div>`;
+    $('.ptip').textContent = 'Pick a question type for each paragraph. Highlight words to add a mistake; click one to change it.';
+    let qn = 0;
+    pwrap.innerHTML = `<div class="plant" id="plant">${ranges().map((r, pi) => {
+      const m = pf.modes[pi] || 'none'; const has = pf.mistakes.some(x => x.s >= r.s && x.e <= r.e);
+      const live = m !== 'none' && has; if (live) qn++;
+      return `<div class="pp pp-${m}" data-pi="${pi}">
+        <div class="pp-bar"><span class="pp-n">¶${pi + 1}</span>
+          <select class="input pp-mode" data-pi="${pi}" aria-label="Question type for paragraph ${pi + 1}">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${m === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+          ${live ? `<span class="pp-q">Question ${qn}</span>` : m !== 'none' ? '<span class="warn" style="margin:0">Highlight words to add a mistake</span>' : ''}
+          ${m === 'hot' ? '<span class="muted" style="font-size:12.5px">Dotted = correct choice students may wrongly pick</span>' : ''}
+        </div>
+        <div class="pp-text">${paraSegs(r, m)}</div></div>`;
+    }).join('')}</div>`;
     const plant = pwrap.querySelector('#plant');
-    plant.addEventListener('mouseup', onSelect);
-    plant.addEventListener('keyup', e => { if (e.shiftKey) onSelect(); });
+    plant.querySelectorAll('.pp-text').forEach(t => t.addEventListener('mouseup', onSelect));
+    plant.querySelectorAll('.pp-mode').forEach(sel => sel.addEventListener('change', () => setMode(Number(sel.dataset.pi), sel.value)));
     plant.querySelectorAll('.pm').forEach(el => {
       const open = (e) => { e.stopPropagation(); editMistake(Number(el.dataset.mi), el); };
       el.addEventListener('click', open); el.addEventListener('keydown', e => e.key === 'Enter' && open(e));
     });
+    plant.querySelectorAll('.dc').forEach(el => el.addEventListener('click', e => {
+      e.stopPropagation(); const di = Number(el.dataset.di);
+      openPop(el.getBoundingClientRect(), `<div class="pop-h">Underlined correct choice: <q>${esc(el.textContent)}</q></div><p class="muted" style="font-size:13px;margin:6px 0">Students see it underlined. Selecting it counts against them.</p><button class="btn small danger" id="drm">Remove underline</button>`,
+        pop => pop.querySelector('#drm').addEventListener('click', () => { pf.decoys.splice(di, 1); save(); drawPassage(); }));
+    }));
+  }
+
+  function paraSegs(r, m) {
+    const marks = [...pf.mistakes.map((x, i) => ({ ...x, k: 'm', i })), ...(m === 'hot' ? pf.decoys.map((x, i) => ({ ...x, k: 'd', i })) : [])]
+      .filter(x => x.s >= r.s && x.e <= r.e).sort((a, b) => a.s - b.s);
+    let out = ''; let pos = r.s;
+    marks.forEach(x => {
+      if (x.s > pos) out += `<span data-s="${pos}">${esc(act.passage.slice(pos, x.s))}</span>`;
+      if (x.k === 'm') {
+        const opts = m === 'dropdown' ? ` <span class="pm-opts">▾ ${1 + (x.options || [x.wrong]).length} choices</span>` : '';
+        const shown = m === 'dropdown' ? act.passage.slice(x.s, x.e) : x.wrong;
+        out += `<span class="pm cat-${x.cat || 'custom'} ${m === 'dropdown' ? 'pm-dd' : ''}" data-mi="${x.i}" tabindex="0" role="button" title="Correct: ${esc(act.passage.slice(x.s, x.e))}"><span class="pm-badge" aria-hidden="true">${CATS[x.cat]?.icon || '✎'}</span>${esc(shown)}${opts}</span>`;
+      } else out += `<span class="dc" data-di="${x.i}" role="button" tabindex="0">${esc(act.passage.slice(x.s, x.e))}</span>`;
+      pos = x.e;
+    });
+    if (pos < r.e) out += `<span data-s="${pos}">${esc(act.passage.slice(pos, r.e))}</span>`;
+    return out;
+  }
+
+  function setMode(pi, m) {
+    const r = ranges()[pi]; const inP = (x) => x.s >= r.s && x.e <= r.e;
+    if (m === 'none' && pf.mistakes.some(inP)) { if (!confirm('Make this paragraph plain text? Its mistakes will be removed.')) { drawPassage(); return; } pf.mistakes = pf.mistakes.filter(x => !inP(x)); pf.decoys = pf.decoys.filter(x => !inP(x)); }
+    pf.modes[pi] = m;
+    const cands = candidates(act.passage, ALLC);
+    if (m === 'dropdown') pf.mistakes.filter(inP).forEach(x => { if (!x.options || !x.options.length) { const o = optionsFor(act.passage, x.s, x.e, cands); x.options = [x.wrong, ...o.filter(w => w !== x.wrong)].slice(0, 3); } });
+    if (m === 'hot' && !pf.decoys.some(inP)) {
+      const taken = pf.mistakes.filter(inP);
+      const pool = cands.filter(c => inP(c) && !/\s/.test(act.passage.slice(c.s, c.e)) && !taken.some(t => c.s < t.e + 2 && c.e > t.s - 2));
+      const seen = new Set(); pool.sort(() => Math.random() - 0.5).forEach(c => { if (seen.size < (pf.decoyCount || 3) && ![...seen].some(k => Math.abs(k - c.s) < 12)) { seen.add(c.s); pf.decoys.push({ s: c.s, e: c.e }); } });
+    }
+    if (m !== 'none' && !pf.mistakes.some(inP)) {
+      // nothing planted yet: plant some automatically for this paragraph
+      const sub = autoBuild(act.passage.slice(r.s, r.e), { cats: pf.cats, perPara: pf.perPara, decoys: pf.decoyCount || 3, useModes: { [m]: true } });
+      sub.mistakes.forEach(x => pf.mistakes.push({ ...x, s: x.s + r.s, e: x.e + r.s }));
+      if (m === 'hot') { pf.decoys = pf.decoys.filter(x => !inP(x)); sub.decoys.forEach(x => pf.decoys.push({ s: x.s + r.s, e: x.e + r.s })); }
+    }
+    pf.mistakes.sort((a, b) => a.s - b.s); save(); drawPassage(); drawCats();
   }
 
   function offsetOf(node, off) {
     const el = node.nodeType === 3 ? node.parentElement : node;
-    const span = el.closest('[data-s],[data-mi]');
-    if (!span || span.dataset.mi != null) return null;
+    const span = el.closest('[data-s],[data-mi],.dc');
+    if (!span || span.dataset.s == null) return null;
     return Number(span.dataset.s) + (node.nodeType === 3 ? off : 0);
   }
 
@@ -214,64 +266,102 @@ function editor(id) {
     const sel = getSelection(); if (!sel.rangeCount || sel.isCollapsed) return;
     const r = sel.getRangeAt(0);
     let a = offsetOf(r.startContainer, r.startOffset), b = offsetOf(r.endContainer, r.endOffset);
-    if (a == null || b == null) { toast('Pick text that is not already a mistake.'); return; }
+    if (a == null || b == null) { toast('Pick text that is not already marked.'); return; }
     [a, b] = snap(act.passage, Math.min(a, b), Math.max(a, b));
     if (b <= a) return;
-    if (pf.mistakes.some(m => a < m.e && b > m.s)) { toast('That overlaps a mistake you already planted.'); return; }
+    if ([...pf.mistakes, ...pf.decoys].some(m => a < m.e && b > m.s)) { toast('That overlaps something already marked.'); return; }
+    const pi = paraFor(a); if (pi < 0 || paraFor(b - 1) !== pi) { toast('Keep it inside one paragraph.'); return; }
+    const pm = pf.modes[pi] || 'none';
     const chosen = act.passage.slice(a, b);
-    if (/\n/.test(chosen)) { toast('Keep a mistake inside one paragraph.'); return; }
+    const cands = candidates(act.passage, ALLC);
     const sugg = []; const seen = new Set();
-    candidates(act.passage, { spelling: 1, usage: 1, grammar: 1, syntax: 1, punct: 1 })
-      .filter(c => c.s >= a && c.e <= b).forEach(c => { const w = act.passage.slice(a, c.s) + c.wrong + act.passage.slice(c.e, b); if (!seen.has(w)) { seen.add(w); sugg.push({ ...c, s: a, e: b, wrong: w }); } });
+    cands.filter(c => c.s >= a && c.e <= b).forEach(c => { const w = act.passage.slice(a, c.s) + c.wrong + act.passage.slice(c.e, b); if (!seen.has(w)) { seen.add(w); sugg.push({ ...c, s: a, e: b, wrong: w }); } });
     const rect = r.getBoundingClientRect();
-    openPop(rect, `<div class="pop-h">Plant a mistake in <q>${esc(chosen)}</q></div>
+    openPop(rect, `<div class="pop-h">${pm === 'dropdown' ? 'Make a drop-down for' : 'Plant a mistake in'} <q>${esc(chosen)}</q></div>
+      ${pm === 'none' ? '<p class="muted" style="font-size:13px;margin:4px 0">This paragraph will become a find-and-fix question.</p>' : ''}
       ${sugg.length ? `<div class="sugg">${sugg.slice(0, 8).map((c, i) => `<button class="sugg-b" data-i="${i}"><span class="cat-ic cat-${c.cat}">${CATS[c.cat].icon}</span><span>${esc(c.wrong)}</span><small class="muted">${CATS[c.cat].label}</small></button>`).join('')}</div>` : ''}
       <label class="field" style="margin-top:8px">Or type the mistake</label>
       <input type="text" id="cw" value="${esc(chosen)}">
       <div class="row" style="margin-top:8px"><select class="input" id="cc" style="flex:1">${Object.entries(CATS).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join('')}</select>
-      <button class="btn primary small" id="cadd">Plant</button></div>`, pop => {
-      pop.querySelectorAll('.sugg-b').forEach(btn => btn.addEventListener('click', () => addMistake(sugg[Number(btn.dataset.i)])));
+      <button class="btn primary small" id="cadd">Add</button></div>
+      ${pm === 'hot' ? '<button class="btn small" id="cdec" style="margin-top:8px;width:100%">Underline as a correct choice instead</button>' : ''}`, pop => {
+      pop.querySelectorAll('.sugg-b').forEach(btn => btn.addEventListener('click', () => addMistake(sugg[Number(btn.dataset.i)], pi)));
       const cw = pop.querySelector('#cw'); cw.focus(); cw.select();
-      const custom = () => { if (cw.value === chosen) { toast('Change the text to make a mistake.'); return; } addMistake({ s: a, e: b, wrong: cw.value, cat: pop.querySelector('#cc').value, alts: [] }); };
+      const custom = () => { if (cw.value === chosen) { toast('Change the text to make a mistake.'); return; } addMistake({ s: a, e: b, wrong: cw.value, cat: pop.querySelector('#cc').value, alts: [] }, pi); };
       pop.querySelector('#cadd').addEventListener('click', custom);
       cw.addEventListener('keydown', e => e.key === 'Enter' && custom());
+      pop.querySelector('#cdec')?.addEventListener('click', () => { pf.decoys.push({ s: a, e: b }); pf.decoys.sort((x, y) => x.s - y.s); getSelection().removeAllRanges(); save(); drawPassage(); });
     });
   }
 
-  function addMistake(m) { pf.mistakes.push({ s: m.s, e: m.e, wrong: m.wrong, cat: m.cat, alts: m.alts || [] }); pf.on = true; $('#pon').checked = true; getSelection().removeAllRanges(); save(); drawPassage(); drawCats(); }
+  function addMistake(m, pi) {
+    const x = { s: m.s, e: m.e, wrong: m.wrong, cat: m.cat, alts: m.alts || [] };
+    if ((pf.modes[pi] || 'none') === 'none') pf.modes[pi] = 'fix';
+    if (pf.modes[pi] === 'dropdown') { const o = optionsFor(act.passage, x.s, x.e); x.options = [x.wrong, ...o.filter(w => w !== x.wrong)].slice(0, 3); }
+    pf.mistakes.push(x); pf.mistakes.sort((a, b) => a.s - b.s);
+    getSelection().removeAllRanges(); save(); drawPassage(); drawCats();
+  }
 
   function editMistake(i, el) {
-    const m = pf.mistakes[i];
-    openPop(el.getBoundingClientRect(), `<div class="pop-h">Correct: <q>${esc(act.passage.slice(m.s, m.e))}</q></div>
-      <label class="field">Students see</label><input type="text" id="ew" value="${esc(m.wrong)}">
+    const m = pf.mistakes[i]; const pm = pf.modes[paraFor(m.s)];
+    const cor = act.passage.slice(m.s, m.e);
+    openPop(el.getBoundingClientRect(), `<div class="pop-h">Correct: <q>${esc(cor)}</q></div>
+      ${pm === 'dropdown'
+        ? `<label class="field">Wrong choices in the drop-down <span class="muted" style="font-weight:400">(one per line)</span></label><textarea id="eo" rows="3">${esc((m.options || [m.wrong]).join('\n'))}</textarea>`
+        : `<label class="field">Students see</label><input type="text" id="ew" value="${esc(m.wrong)}">`}
       <label class="field">Category</label><select class="input" id="ec">${Object.entries(CATS).map(([k, c]) => `<option value="${k}" ${m.cat === k ? 'selected' : ''}>${c.label}</option>`).join('')}</select>
-      <label class="field">Also accept these fixes <span class="muted" style="font-weight:400">(separate with | )</span></label><input type="text" id="ea" value="${esc((m.alts || []).join(' | '))}" placeholder="e.g. sidewalk; most">
-      <div class="row" style="margin-top:10px"><button class="btn small danger" id="erm">Remove mistake</button><span class="spacer"></span><button class="btn primary small" id="esv">Save</button></div>`, pop => {
+      ${pm === 'fix' ? `<label class="field">Also accept these fixes <span class="muted" style="font-weight:400">(separate with | )</span></label><input type="text" id="ea" value="${esc((m.alts || []).join(' | '))}">` : ''}
+      <div class="row" style="margin-top:10px"><button class="btn small danger" id="erm">Remove</button><span class="spacer"></span><button class="btn primary small" id="esv">Save</button></div>`, pop => {
       pop.querySelector('#esv').addEventListener('click', () => {
-        const w = pop.querySelector('#ew').value; if (w === act.passage.slice(m.s, m.e)) { toast('That is the same as the correct text.'); return; }
-        m.wrong = w; m.cat = pop.querySelector('#ec').value; m.alts = pop.querySelector('#ea').value.split('|').map(x => x.trim()).filter(Boolean);
+        if (pm === 'dropdown') {
+          const o = pop.querySelector('#eo').value.split('\n').map(x => x.trim()).filter(x => x && x !== cor);
+          if (!o.length) { toast('Add at least one wrong choice.'); return; }
+          m.options = o; m.wrong = o[0];
+        } else {
+          const w = pop.querySelector('#ew').value; if (w === cor) { toast('That is the same as the correct text.'); return; }
+          m.wrong = w;
+        }
+        m.cat = pop.querySelector('#ec').value;
+        const ea = pop.querySelector('#ea'); if (ea) m.alts = ea.value.split('|').map(x => x.trim()).filter(Boolean);
         save(); drawPassage(); drawCats();
       });
       pop.querySelector('#erm').addEventListener('click', () => { pf.mistakes.splice(i, 1); save(); drawPassage(); drawCats(); });
     });
   }
 
-  app.querySelectorAll('.seg-b').forEach(b => b.addEventListener('click', () => { if (mode === 'edit') { const ta = $('#passage'); if (ta) ta.dispatchEvent(new Event('change')); } mode = b.dataset.mode; drawPassage(); }));
-  $('#pon').addEventListener('change', e => { pf.on = e.target.checked; save(); });
-  $('#pcount').addEventListener('input', e => { pf.count = Number(e.target.value) || 6; save(); });
-  $('#jumble').addEventListener('click', () => {
+  function textChanged(before, after) {
+    if (before === after) return;
+    const oldR = paraRanges(before); const newR = paraRanges(after);
+    const oldMode = (pos) => pf.modes[paraOf(oldR, pos)] || 'fix';
+    const keep = relocate(before, after, pf.mistakes.map(m => ({ ...m, _mode: oldMode(m.s) })));
+    const dec = relocate(before, after, pf.decoys);
+    const modes = {};
+    keep.forEach(m => { const pi = paraOf(newR, m.s); if (pi >= 0) modes[pi] = m._mode; delete m._mode; });
+    dec.forEach(d => { const pi = paraOf(newR, d.s); if (pi >= 0 && !modes[pi]) modes[pi] = 'hot'; });
+    pf.mistakes = keep; pf.decoys = dec; pf.modes = modes;
+  }
+
+  function rebuild() {
     if (!act.passage.trim()) { toast('Add your passage first.'); return; }
-    if (!Object.values(pf.cats).some(Boolean)) { toast('Check at least one category.'); return; }
-    const ms = jumble(act.passage, pf.count || 6, pf.cats);
-    if (!ms.length) { toast('No mistakes of those kinds fit this passage.'); return; }
-    if (ms.length < (pf.count || 6)) toast(`Only ${ms.length} fit with the categories checked.`);
-    pf.mistakes = ms; pf.on = true; $('#pon').checked = true; mode = 'plant'; save(); drawPassage(); drawCats();
-  });
-  $('#pclear').addEventListener('click', () => { if (pf.mistakes.length && confirm('Remove all planted mistakes?')) { pf.mistakes = []; save(); drawPassage(); drawCats(); } });
-  $('#pprompt').addEventListener('input', e => { pf.prompt = e.target.value; save(); });
+    if (!Object.values(pf.useModes).some(Boolean)) { toast('Check at least one question type.'); return; }
+    if (!Object.values(pf.cats).some(Boolean)) { toast('Check at least one kind of mistake.'); return; }
+    const res = autoBuild(act.passage, { cats: pf.cats, perPara: pf.perPara, decoys: pf.decoyCount || 3, useModes: pf.useModes });
+    if (!res.mistakes.length) { toast('Nothing fit. Try more kinds of mistakes or a longer passage.'); return; }
+    Object.assign(pf, res); pf.on = true; mode = 'plant'; save(); drawPassage(); drawCats();
+  }
+
+  app.querySelectorAll('.seg-b').forEach(b => b.addEventListener('click', () => {
+    if (mode === 'edit') { const ta = $('#passage'); if (ta) ta.dispatchEvent(new Event('change')); }
+    mode = b.dataset.mode;
+    if (mode === 'plant' && act.passage.trim() && !pf.mistakes.length) { rebuild(); return; }
+    drawPassage();
+  }));
+  app.querySelectorAll('[data-um]').forEach(c => c.addEventListener('change', () => { pf.useModes[c.dataset.um] = c.checked; save(); }));
+  $('#pper').addEventListener('input', e => { pf.perPara = Number(e.target.value) || 2; save(); });
+  $('#jumble').addEventListener('click', () => { if (pf.mistakes.length && !confirm('Rebuild replaces the current mistakes and paragraph questions. Go ahead?')) return; rebuild(); });
+  $('#pclear').addEventListener('click', () => { if (pf.mistakes.length && confirm('Remove all mistakes and paragraph questions?')) { pf.mistakes = []; pf.decoys = []; pf.modes = {}; save(); drawPassage(); drawCats(); } });
   $('#pstd').addEventListener('input', e => { pf.standard = e.target.value; save(); });
   $('#pdok').addEventListener('change', e => { pf.dok = e.target.value; save(); });
-  $('#pshow').addEventListener('change', e => { pf.showCount = e.target.checked; save(); });
 
   $('#title').addEventListener('input', e => { act.title = e.target.value; save(); });
   $('#ptitle').addEventListener('input', e => { act.passageTitle = e.target.value; save(); });
@@ -292,10 +382,42 @@ function editor(id) {
 
   function drawItems() {
     const box = $('#items'); box.innerHTML = '';
-    const offset = proofItem(act) ? 1 : 0;
-    act.items.forEach((it, idx) => box.appendChild(itemEditor(act, it, idx, save, drawItems, offset)));
+    const offset = allItems(act).length - act.items.length;
+    act.items.forEach((it, idx) => box.appendChild(itemEditor(act, it, idx, save, () => { drawItems(); }, offset)));
   }
   drawPassage(); drawCats(); drawItems();
+}
+
+// ---------- New set: paste the passage, everything gets built ----------
+function createModal() {
+  const bg = document.createElement('div'); bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="panel modal" role="dialog" aria-label="New passage set">
+    <h2>New passage set</h2>
+    <label class="field" for="nt">Title</label><input type="text" id="nt" placeholder="e.g., The Mystery of the Abandoned House">
+    <label class="field" for="np">Passage</label>
+    <textarea id="np" rows="12" placeholder="Paste or type your passage here."></textarea>
+    <p class="muted" style="font-size:13px;margin:6px 0">This is the correct version: mistakes are planted into it, and students' work is checked against it. Make sure it has no spelling or grammar mistakes.</p>
+    <div class="row" style="font-size:14px;gap:14px">Build: ${['fix', 'dropdown', 'hot'].map(m => `<label><input type="checkbox" data-um="${m}" checked> ${MODES[m].short}</label>`).join('')}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn ghost" data-blank>Start blank instead</button><button class="btn" data-x>Cancel</button><button class="btn primary" data-go>Create</button></div>
+  </div>`;
+  document.body.appendChild(bg);
+  bg.querySelector('#np').focus();
+  bg.querySelector('[data-x]').addEventListener('click', () => bg.remove());
+  bg.querySelector('[data-blank]').addEventListener('click', () => { const a = newActivity(); putActivity(a); bg.remove(); location.hash = `#/edit/${a.id}`; });
+  bg.querySelector('[data-go]').addEventListener('click', () => {
+    const text = bg.querySelector('#np').value.replace(/\r/g, '').trim();
+    if (!text) { toast('Paste a passage first.'); return; }
+    const a = newActivity();
+    const lines = text.split('\n'); const first = lines[0].trim();
+    // A short first line with no ending punctuation is the title, not a paragraph.
+    const isTitle = lines.length > 1 && first.length < 90 && !/[.!?:;,"”]$/.test(first);
+    a.passage = isTitle ? lines.slice(1).join('\n').trim() : text;
+    if (isTitle) a.passageTitle = first;
+    a.title = bg.querySelector('#nt').value.trim() || (isTitle ? first : 'Untitled passage set');
+    bg.querySelectorAll('[data-um]').forEach(c => (a.proof.useModes[c.dataset.um] = c.checked));
+    if (Object.values(a.proof.useModes).some(Boolean)) Object.assign(a.proof, autoBuild(a.passage, { cats: a.proof.cats, perPara: a.proof.perPara, decoys: a.proof.decoyCount, useModes: a.proof.useModes }));
+    putActivity(a); bg.remove(); location.hash = `#/edit/${a.id}`;
+  });
 }
 
 // Keep planted mistakes attached to their words when the passage text changes.
@@ -545,9 +667,8 @@ async function shareModal(act) {
   act.versions = act.versions || {};
   if (!act.versions[fp]) { act.versions[fp] = { snap: pub, at: Date.now() }; putActivity(act); }
   const link = await studentLink(act, BASE);
-  const off = proofItem(act) ? 1 : 0;
+  const off = allItems(act).length - act.items.length;
   const problems = act.items.flatMap((it, i) => validate(it).map(w => `Question ${i + 1 + off}: ${w}`));
-  if (act.proof && act.proof.on && !proofItem(act)) problems.unshift('Proofreading is on, but no mistakes are planted yet.');
   if (!allItems(act).length) problems.unshift('There are no questions yet.');
   const bg = document.createElement('div'); bg.className = 'modal-bg';
   bg.innerHTML = `<div class="panel modal" role="dialog" aria-label="Share">
@@ -671,22 +792,14 @@ function help() {
   app.innerHTML = `<div class="wrap" style="max-width:820px"><div class="panel" style="padding:26px">
   <h1>How Passage Studio works</h1>
   <h3 style="margin-top:18px">1. Build a set</h3>
-  <p>Paste the <strong>correct</strong> passage in <strong>Edit text</strong>. Then switch to <strong>Plant mistakes</strong>:</p>
+  <p>Click <strong>New passage set</strong>, paste the correct passage, and click <strong>Create</strong>. Passage Studio plants the mistakes and turns the paragraphs into Milestones-style questions for you, rotating through:</p>
   <ul>
-    <li><strong>Jumble</strong> plants mistakes automatically from the categories you check (spelling, usage, grammar, syntax, punctuation &amp; capitals) and spreads them through the passage.</li>
-    <li>Or highlight any word or phrase to plant one yourself: pick a suggestion or type your own.</li>
-    <li>Click a planted mistake to change it, accept other fixes (like a semicolon instead of a period), or remove it.</li>
+    <li><strong>Drop-downs in the text:</strong> students choose the correct word or punctuation from menus sitting right in the paragraph.</li>
+    <li><strong>Underlined parts:</strong> several parts are underlined; students select the TWO that should be revised.</li>
+    <li><strong>Find and fix:</strong> students click into the paragraph and type their fixes, like a document.</li>
   </ul>
-  <p>Students fix the passage by typing right in it, like a document. That's question 1. Add more questions below the passage; every question has a live student preview beside it.</p>
-  <ul>
-    <li><strong>Drop-down:</strong> <code>{{correct|wrong|wrong}}</code> inside a sentence. The first choice is the answer.</li>
-    <li><strong>Hot text:</strong> <code>[[selectable]]</code> and <code>[[*correct]]</code>. "Copy in as sentences" turns a paragraph into selectable sentences in one click.</li>
-    <li><strong>Drag: put in order:</strong> list the cards in the right order; students see them shuffled.</li>
-    <li><strong>Drag: sort into groups:</strong> name the groups and list each group's cards. Distractors are optional.</li>
-    <li><strong>Drag: match pairs:</strong> left side stays put; students drag the right side.</li>
-    <li><strong>Find and fix (short excerpt):</strong> <code>{{wrong=>right}}</code> for a sentence or two in the question panel, separate from the passage.</li>
-  </ul>
-  <p>Tag each item with a standard and DOK so the Results page can roll up by standard.</p>
+  <p>Change any paragraph's question type from its menu, click a mistake to change it (or edit the drop-down choices), or highlight words to add your own. <strong>Rebuild</strong> starts over with new mistakes. A short first line becomes the passage title.</p>
+  <p>Want more? Add drop-down, hot text, or drag-and-drop questions below the passage. Each has a live student preview.</p>
   <h3 style="margin-top:18px">2. Share</h3>
   <p>Share gives you one link with the whole set inside it. Nothing is stored on a server. Post it in Google Classroom.</p>
   <h3 style="margin-top:18px">3. Collect results</h3>

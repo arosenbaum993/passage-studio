@@ -207,6 +207,9 @@ export function answerKey(item) {
     case 'sort': return item.groups.map(g => `${g.name}: ${g.cards.filter(Boolean).join('; ')}`).concat((item.extras || []).filter(Boolean).length ? [`Not used: ${item.extras.filter(Boolean).join('; ')}`] : []);
     case 'match': return item.pairs.map(p => `${p.left} → ${p.right}`);
     case 'fixit': return parseFixit(item.text).filter(t => t.planted).map(t => `${t.shown} → ${t.correct}`);
+    case 'pfix': return item.mistakes.map(m => `${CATS[m.cat]?.label || 'Custom'}: "${m.wrong}" → "${item.text.slice(m.s, m.e)}"${m.alts && m.alts.length ? ` (also accepted: ${m.alts.join(' / ')})` : ''}`);
+    case 'pdropdown': return item.mistakes.map((m, i) => `Drop-down ${i + 1}: ${item.text.slice(m.s, m.e)}  (wrong choices: ${(m.options || [m.wrong]).join(' / ')})`);
+    case 'phot': return [...item.mistakes.map(m => `Select "${m.wrong}" (should be "${item.text.slice(m.s, m.e)}")`), ...(item.decoys.length ? [`Underlined but correct: ${item.decoys.map(d => item.text.slice(d.s, d.e)).join(', ')}`] : [])];
     case 'proof': return [...item.mistakes].sort((a, b) => a.s - b.s).map(m => `${CATS[m.cat]?.label || 'Custom'}: "${m.wrong}" → "${item.text.slice(m.s, m.e)}"${m.alts && m.alts.length ? ` (also accepted: ${m.alts.join(' / ')})` : ''}`);
   }
   return [];

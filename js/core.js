@@ -1,5 +1,5 @@
 // Passage Studio core: data model, encoding, parsing, scoring.
-import { newProof, applyMistakes, tokenize, scoreProof, applyEdits } from './proof.js';
+import { newProof, applyMistakes, tokenize, scoreProof, applyEdits, passageQuestions, hotSpans, paraRanges } from './proof.js';
 
 // No backend. Activities live in the teacher's browser (localStorage) and
 // travel to students inside the link. Student results travel back as a code.
@@ -12,6 +12,9 @@ export const TYPES = {
   match:    { label: 'Drag: match pairs', icon: '⇄' },
   fixit:    { label: 'Find and fix (short excerpt)', icon: '✓' },
   proof:    { label: 'Proofread the passage', icon: '✓' },
+  pfix:     { label: 'Paragraph: find and fix', icon: '✓' },
+  pdropdown:{ label: 'Paragraph: drop-downs', icon: '▾' },
+  phot:     { label: 'Paragraph: underlined parts', icon: '✎' },
 };
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
@@ -140,7 +143,8 @@ export function emptyResponse(item) {
     case 'hottext': return [];
     case 'order': case 'sort': case 'match': return dragModel(item).cards.map(() => -1);
     case 'fixit': return {};
-    case 'proof': return [];
+    case 'proof': case 'pfix': case 'phot': return [];
+    case 'pdropdown': return item.mistakes.map(() => -1);
   }
 }
 
@@ -190,6 +194,20 @@ export function scoreItem(item, r) {
       });
       return finish(Math.max(0, fixed - broke), planted, parts);
     }
+    case 'pfix': {
+      const pt = tokenize(applyMistakes(item.text, item.mistakes)).map(t => t.t);
+      const res = scoreProof(item.text, item.mistakes, applyEdits(pt, r));
+      return { frac: res.frac, full: res.frac === 1, parts: [], proof: res };
+    }
+    case 'pdropdown': {
+      const parts = item.mistakes.map((_, i) => ({ ok: r[i] === 0 }));
+      return finish(parts.filter(x => x.ok).length, parts.length, parts);
+    }
+    case 'phot': {
+      const spans = hotSpans(item); const need = spans.filter(x => x.bad).length; let hit = 0, miss = 0;
+      (r || []).forEach(i => (spans[i] && spans[i].bad ? hit++ : miss++));
+      return finish(Math.max(0, hit - miss), need, spans.map((x, i) => ({ ok: x.bad === (r || []).includes(i) })));
+    }
     case 'proof': {
       const pt = tokenize(applyMistakes(item.text, item.mistakes)).map(t => t.t);
       const res = scoreProof(item.text, item.mistakes, applyEdits(pt, r));
@@ -205,7 +223,15 @@ export function proofItem(a) {
   if (!p || !p.on || !p.mistakes || !p.mistakes.length || !a.passage.trim()) return null;
   return { id: 'proof', type: 'proof', prompt: p.prompt || 'Find and fix the mistakes in the passage.', text: a.passage, mistakes: p.mistakes, points: p.mistakes.length, standard: p.standard || '', dok: p.dok || '', showCount: p.showCount !== false };
 }
-export function allItems(a) { const p = proofItem(a); return p ? [p, ...a.items] : a.items.slice(); }
+export function allItems(a) { migrate(a); return [...passageQuestions(a), ...a.items]; }
+
+// Older sets planted mistakes without paragraph modes: treat those paragraphs as find-and-fix.
+export function migrate(a) {
+  const p = a.proof; if (!p || p.modes) return a;
+  p.modes = {}; p.decoys = p.decoys || []; p.prompts = p.prompts || {};
+  if (p.on) paraRanges(a.passage).forEach((r, pi) => { if (p.mistakes.some(m => m.s >= r.s && m.e <= r.e)) p.modes[pi] = 'fix'; });
+  return a;
+}
 
 function finish(n, d, parts) {
   const frac = d > 0 ? Math.min(1, n / d) : 0;

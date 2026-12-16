@@ -1,17 +1,17 @@
-import { unpack, fingerprint, scoreItem, pointsEarned, totalPoints, makeResultsCode, paragraphs, esc, allItems } from './core.js';
-import { applyMistakes, tokenize, align, diffEdits, scoreProof } from './proof.js';
+import { unpack, fingerprint, scoreItem, pointsEarned, totalPoints, makeResultsCode, esc, allItems, shuffle } from './core.js';
+import { applyMistakes, tokenize, align, diffEdits, scoreProof, paraRanges, hotSpans } from './proof.js';
 import { renderItem } from './render.js';
 
 const app = document.getElementById('app');
 const params = new URLSearchParams(location.hash.slice(1));
 const preview = params.get('preview') === '1';
-let A, FP, KEY, S, ITEMS, PI = -1, PLANTED = '', PT = [];
-let pending = null;
+let A, FP, KEY, S, ITEMS;
+const pending = {};
 
 const answered = (it, r) => {
   if (r == null) return false;
-  if (it.type === 'dropdown') return r.some(x => x >= 0);
-  if (it.type === 'hottext' || it.type === 'proof') return r.length > 0;
+  if (it.type === 'dropdown' || it.type === 'pdropdown') return r.some(x => x >= 0);
+  if (['hottext', 'proof', 'pfix', 'phot'].includes(it.type)) return r.length > 0;
   if (it.type === 'fixit') return Object.keys(r).length > 0;
   return r.some(x => x >= 0);
 };
@@ -21,16 +21,15 @@ async function init() {
   try { A = await unpack(params.get('a') || ''); }
   catch { app.innerHTML = `<div class="panel center-card"><h2>This link didn't open</h2><p class="muted">It may have been cut off when it was copied. Ask your teacher for the link again.</p></div>`; return; }
   document.title = `${A.title} · Passage Studio`;
-  ITEMS = allItems(A);
-  PI = ITEMS.findIndex(it => it.type === 'proof');
-  if (PI >= 0) { PLANTED = applyMistakes(A.passage, ITEMS[PI].mistakes); PT = tokenize(PLANTED).map(t => t.t); }
   FP = fingerprint(A);
+  ITEMS = allItems(A);
   KEY = `passage-studio-progress-${FP}`;
   try { S = preview ? null : JSON.parse(localStorage.getItem(KEY)); } catch { S = null; }
-  if (!S || S.items.length !== ITEMS.length) S = { name: preview ? 'Preview' : '', cur: 0, items: ITEMS.map(() => ({})), finished: false };
+  if (!S || S.items.length !== ITEMS.length) S = fresh();
   if (!S.name) return start();
   S.finished ? finishScreen() : main();
 }
+const fresh = () => ({ name: preview ? 'Preview' : '', items: ITEMS.map(() => ({ seed: Math.floor(Math.random() * 1e9) })), finished: false });
 const persist = () => { if (!preview) try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
 
 function start() {
@@ -47,157 +46,199 @@ function start() {
   });
 }
 
+// ---------------- document ----------------
 function main() {
-  const hasP = !!A.passage.trim();
+  const ranges = paraRanges(A.passage);
+  const qByPara = {}; ITEMS.forEach((it, i) => { if (it.para != null) qByPara[it.para] = i; });
+  const num = A.settings.numberParagraphs;
+  const extra = ITEMS.map((it, i) => i).filter(i => ITEMS[i].para == null);
   app.innerHTML = `
     <header class="s-top">
       <div><div class="kicker">${preview ? 'Teacher preview' : 'Passage practice'}</div><h1>${esc(A.title)}</h1></div>
-      <span class="spacer"></span><span class="muted">${esc(S.name)}</span>
+      <span class="spacer"></span><span class="muted" id="prog"></span><span class="muted">${esc(S.name)}</span>
       <button class="btn primary" id="finish">Finish</button>
     </header>
-    <div class="s-main ${hasP ? '' : 'no-passage'}">
-      ${hasP ? `<article class="panel passage ${A.settings.numberParagraphs ? 'numbered' : ''}" aria-label="Passage">
-        ${A.passageTitle ? `<h2>${esc(A.passageTitle)}</h2>` : ''}${A.author ? `<div class="by">${esc(A.author)}</div>` : ''}
-        <div id="pbody"></div></article>` : ''}
-      <section class="panel qpanel" aria-live="polite"></section></div>`;
+    <main class="doc-wrap">
+      ${A.passage.trim() ? `<article class="doc" aria-label="Passage">
+        ${A.passageTitle ? `<h2 class="doc-title">${esc(A.passageTitle)}</h2>` : ''}${A.author ? `<div class="doc-by">${esc(A.author)}</div>` : ''}
+        ${ranges.map((r, pi) => {
+          if (qByPara[pi] != null) return `<section class="pq" data-q="${qByPara[pi]}"></section>`;
+          return `<p class="para ${num ? 'numbered' : ''}">${num ? `<span class="pn">${pi + 1}</span>` : ''}${esc(A.passage.slice(r.s, r.e))}</p>`;
+        }).join('')}
+      </article>` : ''}
+      ${extra.map(i => `<section class="doc qcard" data-q="${i}"></section>`).join('')}
+      <div class="finish-bar"><button class="btn primary" id="finish2">Finish and get my code</button></div>
+    </main>`;
   app.querySelector('#finish').addEventListener('click', finish);
-  if (hasP) wirePassage();
-  drawQ();
+  app.querySelector('#finish2').addEventListener('click', finish);
+  ITEMS.forEach((_, i) => drawQ(i));
+  progress();
 }
 
-// ---------------- passage ----------------
-function wirePassage() {
-  const body = app.querySelector('#pbody');
-  body.addEventListener('input', () => { clearTimeout(pending); pending = setTimeout(() => commit(true), 900); });
-  // Deferred so a click on Check or Next right after typing isn't swallowed by the redraw.
-  body.addEventListener('focusout', () => { clearTimeout(pending); pending = setTimeout(() => commit(false), 250); });
-  body.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
-  body.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, (e.clipboardData.getData('text/plain') || '').replace(/\s+/g, ' ')); });
-  body.addEventListener('drop', e => e.preventDefault());
-}
-const flush = () => { if (pending) { clearTimeout(pending); pending = null; commit(false); } };
-
-function readBody(body) { return [...body.querySelectorAll('p')].map(p => p.textContent).join('\n\n'); }
-
-function commit(keepCaret) {
-  pending = null;
-  if (PI < 0) return;
-  const body = app.querySelector('#pbody'); if (!body || body.contentEditable !== 'true') return;
-  const st = S.items[PI]; const text = readBody(body);
-  if (text === (st.text ?? PLANTED)) return;
-  const caret = keepCaret ? getCaret(body) : null;
-  st.text = text; st.r = diffEdits(PT, tokenize(text).map(t => t.t)); st.checked = false;
-  persist(); drawPassage(caret); drawQ(true);
+function progress() {
+  const n = ITEMS.filter((it, i) => answered(it, S.items[i].r)).length;
+  const el = app.querySelector('#prog'); if (el) el.textContent = `${n} of ${ITEMS.length} answered ·`;
 }
 
-function drawPassage(caret) {
-  const body = app.querySelector('#pbody'); if (!body) return;
+function footHTML(it, st, sc) {
+  return `${!st.revealed && answered(it, st.r) ? '<button class="btn ghost small" data-a="reset">↺ Reset</button>' : ''}
+    ${A.settings.allowCheck && !st.revealed ? '<button class="btn small" data-a="check">Check</button>' : ''}
+    ${A.settings.showAnswers && st.checked && !st.revealed && !sc.full ? '<button class="btn small" data-a="show">Show answer</button>' : ''}
+    <span class="fb"></span>`;
+}
+
+function wireFoot(sec, i) {
+  const it = ITEMS[i]; const st = S.items[i];
+  sec.querySelectorAll('.pq-foot [data-a]').forEach(b => b.addEventListener('click', () => {
+    flush(i);
+    const a = b.dataset.a;
+    if (a === 'reset') { if (!confirm('Start this question over?')) return; st.r = null; st.checked = false; st.picked = null; delete st.text; }
+    if (a === 'check') { if (!answered(it, st.r)) { sec.querySelector('.fb').innerHTML = '<span class="result-msg part">Answer it first.</span>'; return; } st.checked = true; }
+    if (a === 'show') { st.revealed = true; st.picked = null; }
+    persist(); drawQ(i); progress();
+  }));
+}
+
+function drawQ(i) {
+  const sec = app.querySelector(`[data-q="${i}"]`); if (!sec) return;
+  const it = ITEMS[i]; const st = S.items[i];
   const num = A.settings.numberParagraphs;
-  if (PI < 0) {
-    body.contentEditable = 'false';
-    body.innerHTML = paragraphs(A.passage).map((p, i) => `<p ${num ? `data-n="${i + 1}"` : ''}>${esc(p)}</p>`).join('');
-    return;
+  const sc = scoreItem(it, st.r);
+  sec.innerHTML = `<div class="pq-dir"><span class="pq-num">${i + 1}</span><span class="pq-text">${esc(it.prompt)}</span><span class="pq-pts">${it.points || 1} pt${(it.points || 1) > 1 ? 's' : ''}</span></div>
+    ${it.para != null ? `<div class="para ${num ? 'numbered' : ''}">${num ? `<span class="pn">${it.para + 1}</span>` : ''}<div class="pbody mode-${it.type}"></div></div>` : '<div class="pbody qbody"></div>'}
+    <div class="pq-foot">${footHTML(it, st, sc)}</div>`;
+  const body = sec.querySelector('.pbody');
+  if (it.type === 'pdropdown') drawDropPara(body, it, st, i);
+  else if (it.type === 'phot') drawHotPara(body, it, st, i);
+  else if (it.type === 'pfix') drawFixPara(body, it, st, i);
+  else renderItem(body, it, st, r => { st.r = r; st.checked = false; persist(); drawQ(i); progress(); });
+
+  if (st.checked || st.revealed) {
+    const p = sc.proof;
+    sec.querySelector('.fb').innerHTML = st.revealed ? '<span class="result-msg part">Answer shown.</span>'
+      : sc.full ? '<span class="result-msg ok">Correct!</span>'
+      : p && p.fixed === p.total ? `<span class="result-msg part">Every mistake is fixed, but a change you made needs another look (red).</span>`
+      : p ? `<span class="result-msg part">Fixed ${p.fixed} of ${p.total}. Green is right${p.introduced ? '; red needs another look' : ''}.</span>`
+      : sc.frac > 0 ? '<span class="result-msg part">Partly correct. Try the red ones again.</span>'
+      : '<span class="result-msg bad">Not yet. Reread and try again.</span>';
   }
-  const st = S.items[PI]; const it = ITEMS[PI];
-  const text = st.text ?? PLANTED;
-  const editable = S.cur === PI && !st.revealed;
-  const paras = paragraphs(text);
-  const stoks = tokenize(paras.join('\n\n')).map(t => t.t);
-  // red = changed from what the student was given
-  const same = new Set(align(PT, stoks).map(p => p[1]));
-  let marks = {}, keysAfter = {}, keysBefore = {};
+  wireFoot(sec, i);
+}
+
+// Drop-downs sitting in the paragraph text.
+function drawDropPara(el, it, st, i) {
+  if (st.r == null) st.r = it.mistakes.map(() => -1);
+  let html = ''; let pos = 0;
+  it.mistakes.forEach((m, k) => {
+    html += esc(it.text.slice(pos, m.s));
+    const choices = [it.text.slice(m.s, m.e), ...(m.options && m.options.length ? m.options : [m.wrong])];
+    const order = shuffle(choices.map((_, j) => j), (st.seed || 1) + k * 7919);
+    const cls = st.checked || st.revealed ? (st.r[k] === 0 ? 'ok' : 'bad') : '';
+    html += `<span class="dd-holder"><select class="dd ms ${cls}" data-k="${k}" aria-label="Drop-down ${k + 1}" ${st.revealed ? 'disabled' : ''}>
+      <option value="-1"></option>${order.map(j => `<option value="${j}" ${st.r[k] === j ? 'selected' : ''}>${esc(choices[j])}</option>`).join('')}</select>${st.revealed && st.r[k] !== 0 ? `<span class="key">${esc(choices[0])}</span>` : ''}</span>`;
+    pos = m.e;
+  });
+  el.innerHTML = html + esc(it.text.slice(pos));
+  el.querySelectorAll('select').forEach(sel => sel.addEventListener('change', () => {
+    st.r[Number(sel.dataset.k)] = Number(sel.value); st.checked = false; persist(); drawQ(i); progress();
+  }));
+}
+
+// Underlined parts: select the ones with errors.
+function drawHotPara(el, it, st, i) {
+  if (st.r == null) st.r = [];
+  const spans = hotSpans(it); const max = spans.filter(x => x.bad).length;
+  let html = ''; let pos = 0;
+  spans.forEach((x, k) => {
+    html += esc(it.text.slice(pos, x.s));
+    const on = st.r.includes(k); const cls = ['ht', 'u-ht'];
+    if (on) cls.push('on');
+    if ((st.checked || st.revealed) && on) cls.push(x.bad ? 'ok' : 'bad');
+    if (st.revealed && x.bad) cls.push('answer');
+    html += `<button type="button" class="${cls.join(' ')}" data-k="${k}" aria-pressed="${on}" ${st.revealed ? 'disabled' : ''}>${esc(x.shown)}</button>`;
+    pos = x.e;
+  });
+  el.innerHTML = html + esc(it.text.slice(pos));
+  el.querySelectorAll('button.ht').forEach(b => b.addEventListener('click', () => {
+    const k = Number(b.dataset.k); let r = st.r.slice();
+    if (r.includes(k)) r = r.filter(x => x !== k);
+    else if (max === 1) r = [k];
+    else if (r.length < max) r.push(k);
+    else { el.closest('section').querySelector('.fb').innerHTML = `<span class="result-msg part">You can select ${max}. Unselect one first.</span>`; return; }
+    st.r = r; st.checked = false; persist(); drawQ(i); progress();
+  }));
+}
+
+// Find and fix: the paragraph is editable like a document.
+function drawFixPara(el, it, st, i, caret) {
+  const planted = applyMistakes(it.text, it.mistakes); const pt = tokenize(planted).map(t => t.t);
+  const text = st.text ?? planted; const stoks = tokenize(text).map(t => t.t);
+  const same = new Set(align(pt, stoks).map(p => p[1]));
+  let marks = {}; const after = {}, before = {};
   if (st.checked || st.revealed) {
     const res = scoreProof(it.text, it.mistakes, stoks); marks = res.sMarks;
-    if (st.revealed) res.results.filter(r => !r.ok).forEach(r => {
-      const correct = it.text.slice(r.m.s, r.m.e);
-      if (r.sTo > r.sFrom) keysAfter[r.sTo - 1] = correct; else keysBefore[r.sFrom] = correct;
-    });
+    if (st.revealed) res.results.filter(r => !r.ok).forEach(r => { const c = it.text.slice(r.m.s, r.m.e); if (r.sTo > r.sFrom) after[r.sTo - 1] = c; else before[r.sFrom] = c; });
   }
   let gi = 0;
-  body.innerHTML = paras.map((p, pi) => `<p ${num ? `data-n="${pi + 1}"` : ''}>${p.split(/(\s+)/).map(part => {
-    if (!part) return '';
-    if (/^\s+$/.test(part)) return part;
-    const i = gi++; const cls = ['w'];
-    if (!same.has(i)) cls.push('edited');
-    // On Check, only mark words the student changed; untouched mistakes stay hidden until Show answer.
-    if (marks[i] && (st.revealed || !same.has(i))) cls.push(marks[i]);
-    const before = keysBefore[i] ? `<span class="key" contenteditable="false">${esc(keysBefore[i])}</span> ` : '';
-    const after = keysAfter[i] ? ` <span class="key" contenteditable="false">${esc(keysAfter[i])}</span>` : '';
-    return `${before}<span class="${cls.join(' ')}">${esc(part)}</span>${after}`;
-  }).join('')}</p>`).join('');
-  body.contentEditable = editable ? 'true' : 'false';
-  body.spellcheck = false;
-  body.classList.toggle('editing', editable);
-  body.setAttribute('aria-label', editable ? 'Passage. Type to fix mistakes.' : 'Passage');
-  if (caret) setCaret(body, caret);
+  el.innerHTML = text.split(/(\s+)/).map(part => {
+    if (!part) return ''; if (/^\s+$/.test(part)) return part;
+    const k = gi++; const cls = ['w'];
+    if (!same.has(k)) cls.push('edited');
+    // On Check only mark words the student changed; unfound mistakes stay hidden until Show answer.
+    if (marks[k] && (st.revealed || !same.has(k))) cls.push(marks[k]);
+    return `${before[k] ? `<span class="key" contenteditable="false">${esc(before[k])}</span> ` : ''}<span class="${cls.join(' ')}">${esc(part)}</span>${after[k] ? ` <span class="key" contenteditable="false">${esc(after[k])}</span>` : ''}`;
+  }).join('');
+  el.contentEditable = st.revealed ? 'false' : 'true';
+  el.spellcheck = false; el.classList.add('fixable');
+  el.setAttribute('aria-label', 'Paragraph. Type to fix the mistakes.');
+  el.addEventListener('input', () => { clearTimeout(pending[i]); pending[i] = setTimeout(() => commit(i, true), 900); });
+  // Deferred so a click on Check right after typing isn't swallowed by the redraw.
+  el.addEventListener('focusout', () => { clearTimeout(pending[i]); pending[i] = setTimeout(() => commit(i, false), 250); });
+  el.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
+  el.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, (e.clipboardData.getData('text/plain') || '').replace(/\s+/g, ' ')); });
+  el.addEventListener('drop', e => e.preventDefault());
+  if (caret != null) setCaret(el, caret);
 }
 
-function getCaret(body) {
-  const sel = getSelection(); if (!sel.rangeCount) return null;
-  const r = sel.getRangeAt(0); if (!body.contains(r.endContainer)) return null;
-  const ps = [...body.querySelectorAll('p')]; const p = ps.find(x => x.contains(r.endContainer)); if (!p) return null;
-  const pre = document.createRange(); pre.selectNodeContents(p); pre.setEnd(r.endContainer, r.endOffset);
-  return { pi: ps.indexOf(p), off: pre.toString().length };
+function flush(i) { if (pending[i]) { clearTimeout(pending[i]); pending[i] = null; commit(i, false); } }
+
+function commit(i, keepCaret) {
+  pending[i] = null;
+  const sec = app.querySelector(`[data-q="${i}"]`); if (!sec) return;
+  const el = sec.querySelector('.pbody'); const it = ITEMS[i]; const st = S.items[i];
+  if (!el || el.contentEditable !== 'true') return;
+  const planted = applyMistakes(it.text, it.mistakes);
+  const text = el.textContent;
+  if (text === (st.text ?? planted)) return;
+  const caret = keepCaret ? getCaret(el) : null;
+  st.text = text; st.r = diffEdits(tokenize(planted).map(t => t.t), tokenize(text).map(t => t.t)); st.checked = false;
+  persist();
+  if (caret != null) {
+    // Still typing: redraw only the words (keeps the cursor), then refresh the buttons.
+    const fresh = el.cloneNode(false); el.replaceWith(fresh); drawFixPara(fresh, it, st, i, caret);
+    sec.querySelector('.pq-foot').innerHTML = footHTML(it, st, scoreItem(it, st.r)); wireFoot(sec, i);
+  } else drawQ(i);
+  progress();
 }
-function setCaret(body, { pi, off }) {
-  const p = body.querySelectorAll('p')[pi]; if (!p) return;
-  const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); let n, left = off;
+
+function getCaret(el) {
+  const sel = getSelection(); if (!sel.rangeCount) return null;
+  const r = sel.getRangeAt(0); if (!el.contains(r.endContainer)) return null;
+  const pre = document.createRange(); pre.selectNodeContents(el); pre.setEnd(r.endContainer, r.endOffset);
+  return pre.toString().length;
+}
+function setCaret(el, off) {
+  el.focus();
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n, left = off;
   while ((n = w.nextNode())) {
     if (left <= n.length) { const r = document.createRange(); r.setStart(n, left); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); return; }
     left -= n.length;
   }
 }
 
-// ---------------- questions ----------------
-function drawQ(skipPassage) {
-  const q = app.querySelector('.qpanel'); const i = S.cur; const it = ITEMS[i]; const st = S.items[i];
-  const nav = ITEMS.map((x, j) => {
-    const s = S.items[j]; let cls = j === i ? 'current' : answered(x, s.r) ? 'answered' : '';
-    if (s.checked || s.revealed) cls += scoreItem(x, s.r).full ? ' ok' : ' bad';
-    return `<button class="${cls}" data-go="${j}" aria-label="Question ${j + 1}">${j + 1}</button>`;
-  }).join('');
-  const s0 = scoreItem(it, st.r);
-  q.innerHTML = `<nav class="qnav" aria-label="Questions">${nav}</nav>
-    <div class="q-head"><span class="qn">Question ${i + 1} of ${ITEMS.length}</span><span class="muted" style="font-size:13px">${it.points || 1} point${(it.points || 1) > 1 ? 's' : ''}</span></div>
-    <p class="q-prompt">${esc(it.prompt)}</p>
-    <div class="ibox"></div><div class="fb"></div>
-    <div class="q-actions">
-      <button class="btn" id="prev" ${i === 0 ? 'disabled' : ''}>← Back</button>
-      ${!st.revealed && answered(it, st.r) ? '<button class="btn ghost" id="reset" title="Start this question over">↺ Reset</button>' : ''}
-      ${A.settings.allowCheck && !st.revealed ? '<button class="btn" id="check">Check</button>' : ''}
-      ${A.settings.showAnswers && st.checked && !st.revealed && !s0.full ? '<button class="btn" id="show">Show answer</button>' : ''}
-      <span class="spacer"></span>
-      ${i < ITEMS.length - 1 ? '<button class="btn primary" id="next">Next →</button>' : '<button class="btn primary" id="fin2">Finish</button>'}
-    </div>`;
-  const ibox = q.querySelector('.ibox');
-  renderItem(ibox, it, st, r => { st.r = r; st.checked = false; persist(); drawQ(); });
-  if (st.checked || st.revealed) {
-    q.querySelector('.fb').innerHTML = st.revealed ? `<div class="result-msg part">Answer shown${it.type === 'proof' ? ' in green in the passage' : ''}. This item is locked.</div>`
-      : s0.full ? '<div class="result-msg ok">Correct!</div>'
-      : s0.proof && s0.proof.fixed === s0.proof.total ? `<div class="result-msg part">You fixed every mistake, but ${s0.proof.introduced === 1 ? 'one of your changes' : s0.proof.introduced + ' of your changes'} made a correct part wrong. Look for the red highlight.</div>`
-      : s0.frac > 0 || (s0.proof && s0.proof.fixed) ? `<div class="result-msg part">${it.type === 'proof' ? `Green words are fixed. ${s0.proof.total - s0.proof.fixed} still to find${s0.proof.introduced ? ', and red words are changes that need another look' : ''}.` : 'Partly correct. Look at the red parts and try again.'}</div>`
-      : '<div class="result-msg bad">Not yet. Go back to the passage and try again.</div>';
-  }
-  q.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => go(Number(b.dataset.go))));
-  q.querySelector('#prev')?.addEventListener('click', () => go(i - 1));
-  q.querySelector('#next')?.addEventListener('click', () => go(i + 1));
-  q.querySelector('#fin2')?.addEventListener('click', finish);
-  q.querySelector('#check')?.addEventListener('click', () => {
-    flush();
-    if (!answered(it, st.r)) { q.querySelector('.fb').innerHTML = `<div class="result-msg part">${it.type === 'proof' ? 'Fix at least one mistake in the passage first.' : 'Answer the question first.'}</div>`; return; }
-    st.checked = true; persist(); drawQ();
-  });
-  q.querySelector('#reset')?.addEventListener('click', () => {
-    if (!confirm('Start this question over?')) return;
-    st.r = null; st.checked = false; st.picked = null; if (it.type === 'proof') delete st.text; persist(); drawQ();
-  });
-  q.querySelector('#show')?.addEventListener('click', () => { st.revealed = true; st.picked = null; persist(); drawQ(); });
-  if (!skipPassage) drawPassage();
-}
-function go(j) { flush(); S.cur = j; S.items.forEach(s => (s.picked = null)); persist(); drawQ(); }
-
+// ---------------- finish ----------------
 function finish() {
-  flush();
+  ITEMS.forEach((_, i) => flush(i));
   const left = ITEMS.filter((it, i) => !answered(it, S.items[i].r)).length;
   if (left && !confirm(`You have ${left} question${left > 1 ? 's' : ''} with no answer. Finish anyway?`)) return;
   S.finished = true; S.code = null; persist(); finishScreen();
@@ -225,5 +266,5 @@ async function finishScreen() {
     app.querySelector('#copy').textContent = 'Copied ✓';
   });
   app.querySelector('#back').addEventListener('click', () => { S.finished = false; persist(); main(); });
-  app.querySelector('#again')?.addEventListener('click', () => { S = { name: 'Preview', cur: 0, items: ITEMS.map(() => ({})), finished: false }; main(); });
+  app.querySelector('#again')?.addEventListener('click', () => { S = fresh(); S.name = 'Preview'; main(); });
 }

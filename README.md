@@ -4,8 +4,8 @@ Build passage-based practice with technology-enhanced items and share it with st
 
 **Live:** https://arosenbaum993.github.io/passage-studio/
 
-## Passage proofreading (PassageProof style)
-Paste the correct passage, then **Jumble** plants mistakes by category (spelling, usage, grammar, syntax, punctuation & capitals), or highlight text to plant your own. Students fix the passage by typing in it like a document; changed words turn red, and Check scores fixes against the correct text (changing a correct word costs a point).
+## Auto-built passage questions
+Paste the correct passage and click Create. Mistakes are planted automatically (spelling, usage, grammar, syntax, punctuation & capitals) and each paragraph becomes a Milestones-style question: drop-downs in the text, underlined parts to select, or find-and-fix typing. Students see one document with the questions inside the passage. Teachers can change any paragraph's question type, edit mistakes and drop-down choices, or Rebuild.
 
 ## Item types
 - **Drop-down** (inline choice): `{{correct|wrong|wrong}}`

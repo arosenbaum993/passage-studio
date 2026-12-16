@@ -13,7 +13,8 @@ export const CATS = {
 };
 
 export function newProof() {
-  return { on: false, mistakes: [], count: 6, cats: { spelling: true, usage: true, grammar: true, syntax: true, punct: true } };
+  return { on: true, mistakes: [], decoys: [], modes: {}, prompts: {}, perPara: 2, decoyCount: 3,
+    useModes: { fix: true, dropdown: true, hot: true }, cats: { spelling: true, usage: true, grammar: true, syntax: true, punct: true } };
 }
 
 // ---------- tokens ----------
@@ -128,7 +129,7 @@ export function candidates(text, cats) {
     }
     if (cats.usage) {
       const g = CONFUSE.find(g => g.includes(lc));
-      if (g) { const alt = g.filter(x => x !== lc); add(i, i, pre + matchCase(core, alt[Math.floor(Math.random() * alt.length)]) + post, 'usage'); }
+      if (g) g.filter(x => x !== lc).forEach(a => add(i, i, pre + matchCase(core, a) + post, 'usage'));
     }
     if (cats.grammar) {
       if (GRAM[lc]) add(i, i, pre + matchCase(core, GRAM[lc]) + post, 'grammar');
@@ -251,4 +252,129 @@ export function scoreProof(text, ms, st) {
   }
   const fixed = results.filter(r => r.ok).length; const total = ms.length;
   return { fixed, total, introduced, frac: total ? Math.max(0, fixed - introduced) / total : 0, sMarks, results };
+}
+
+
+// ================= Auto-build (paragraph questions) =================
+// Each paragraph can be a question: 'fix' (type the fix), 'dropdown' (choose in the text),
+// 'hot' (select the underlined parts with errors), or 'none' (plain text).
+export const MODES = {
+  fix: { label: 'Find and fix', short: 'Find & fix' },
+  dropdown: { label: 'Drop-downs in the text', short: 'Drop-downs' },
+  hot: { label: 'Underlined parts', short: 'Underlined' },
+  none: { label: 'Plain text', short: 'Plain' },
+};
+
+export function paraRanges(text) {
+  const out = []; const re = /[^\n]+/g; let m;
+  while ((m = re.exec(text))) { const t = m[0]; if (t.trim()) { const lead = t.length - t.trimStart().length; out.push({ s: m.index + lead, e: m.index + t.trimEnd().length }); } }
+  return out;
+}
+export const paraOf = (ranges, pos) => ranges.findIndex(r => pos >= r.s && pos < r.e);
+
+const MORE = {
+  was: ['were', 'is'], were: ['was', 'is'], is: ['are', 'was'], are: ['is', 'was'], has: ['have', 'had'], have: ['has', 'having'],
+  does: ['do', 'did'], do: ['does', 'did'], went: ['gone', 'goes'], saw: ['seen', 'sees'], did: ['done', 'does'], came: ['come', 'comes'],
+  stood: ['standed', 'stand'], brought: ['brung', 'bringed'], took: ['taked', 'taken'], knew: ['knowed', 'known'], thought: ['thinked', 'thinks'],
+  a: ['an', 'one'], an: ['a', 'one'], i: ['me', 'myself'], me: ['I', 'myself'], fewer: ['less', 'lesser'],
+};
+
+// Wrong choices for a drop-down at text[s:e] (the correct text).
+export function optionsFor(text, s, e, cands) {
+  const cor = text.slice(s, e); const out = new Set();
+  (cands || candidates(text, { spelling: 1, usage: 1, grammar: 1, syntax: 1, punct: 1 })).filter(c => c.s === s && c.e === e).forEach(c => out.add(c.wrong));
+  if (!/\s/.test(cor)) {
+    const { pre, core, post } = split(cor); const lc = core.toLowerCase();
+    (MORE[lc] || []).forEach(w => out.add(pre + matchCase(core, w) + post));
+    if (/ly$/.test(core) && core.length > 5) { out.add(pre + core.replace(/ily$/, 'y').replace(/ly$/, '') + post); out.add(pre + 'more ' + core.replace(/ily$/, 'y').replace(/ly$/, '') + post); }
+    if (/,$/.test(cor)) { out.add(cor.slice(0, -1)); out.add(cor.slice(0, -1) + ';'); out.add(cor.slice(0, -1) + ':'); }
+    if (/['’]s$/.test(core)) { out.add(pre + core.replace(/['’]s$/, 's') + post); out.add(pre + core.replace(/['’]s$/, "s'") + post); }
+    const ms = core.length >= 5 ? misspell(core) : null; if (ms && out.size < 2) out.add(pre + ms + post);
+  } else if (/\.\s+\S+$/.test(cor)) {
+    const [a, b] = cor.split(/\s+/); const base = a.slice(0, -1); const low = b[0].toLowerCase() + b.slice(1);
+    out.add(`${base} ${b}`); out.add(`${base}, ${low}`); out.add(`${base}, ${b}`);
+  }
+  out.delete(cor);
+  return [...out].filter(Boolean).slice(0, 3);
+}
+
+const shuffleArr = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+// Interleave categories so a paragraph gets a mix of mistake types.
+function mix(list) {
+  const by = {}; shuffleArr(list).forEach(c => (by[c.cat] = by[c.cat] || []).push(c));
+  const keys = shuffleArr(Object.keys(by)); const out = []; let more = true;
+  for (let i = 0; more; i++) { more = false; keys.forEach(k => { if (by[k][i]) { out.push(by[k][i]); more = true; } }); }
+  return out;
+}
+
+// Pick up to n non-overlapping spots spread across [s, e).
+function spread(list, n, s, e, taken) {
+  const gap = Math.max(10, Math.floor((e - s) / (n * 3)));
+  const chosen = []; const clash = (c, g) => [...chosen, ...taken].some(m => c.s < m.e + g && c.e > m.s - g);
+  for (const g of [gap, 1]) for (const c of list) { if (chosen.length >= n) break; if (!clash(c, g)) chosen.push(c); }
+  return chosen;
+}
+
+export function autoBuild(text, cfg) {
+  const cats = cfg.cats; const per = cfg.perPara || 2; const enabled = Object.keys(MODES).filter(m => m !== 'none' && cfg.useModes[m]);
+  const ranges = paraRanges(text); const all = candidates(text, cats);
+  const allCats = candidates(text, { spelling: 1, usage: 1, grammar: 1, syntax: 1, punct: 1 });
+  const modes = {}; const mistakes = []; const decoys = [];
+  let k = 0;
+  ranges.forEach((r, pi) => {
+    const words = tokenize(text.slice(r.s, r.e)).length;
+    if (words < 12 || !enabled.length) { modes[pi] = 'none'; return; }
+    const mode = enabled[k++ % enabled.length]; modes[pi] = mode;
+    const inPara = mix(all.filter(c => c.s >= r.s && c.e <= r.e));
+    if (mode === 'fix') {
+      spread(inPara, per, r.s, r.e, mistakes).forEach(c => mistakes.push({ s: c.s, e: c.e, wrong: c.wrong, cat: c.cat, alts: c.alts || [] }));
+    } else if (mode === 'dropdown') {
+      const seen = new Set(); const spots = [];
+      inPara.sort((a, b) => (a.cat === 'spelling') - (b.cat === 'spelling')).forEach(c => {
+        const key = c.s + ':' + c.e; if (seen.has(key)) return; seen.add(key);
+        const opts = optionsFor(text, c.s, c.e, allCats); if (opts.length >= 2) spots.push({ ...c, options: opts });
+      });
+      spread(spots, Math.max(per, 2), r.s, r.e, mistakes).forEach(c => mistakes.push({ s: c.s, e: c.e, wrong: c.options[0], options: c.options, cat: c.cat, alts: [] }));
+    } else if (mode === 'hot') {
+      const bad = spread(inPara.filter(c => c.cat !== 'spelling'), 2, r.s, r.e, mistakes);
+      bad.forEach(c => mistakes.push({ s: c.s, e: c.e, wrong: c.wrong, cat: c.cat, alts: c.alts || [] }));
+      const used = [...mistakes];
+      const pool = allCats.filter(c => c.s >= r.s && c.e <= r.e && !/\s/.test(text.slice(c.s, c.e)));
+      const decoyPool = [...shuffleArr(pool.filter(c => c.cat !== 'spelling')), ...shuffleArr(pool.filter(c => c.cat === 'spelling'))];
+      spread(decoyPool, cfg.decoys ?? 3, r.s, r.e, used).forEach(c => decoys.push({ s: c.s, e: c.e }));
+    }
+  });
+  // drop paragraphs that ended up with nothing to do
+  ranges.forEach((r, pi) => { if (modes[pi] !== 'none' && !mistakes.some(m => m.s >= r.s && m.e <= r.e)) modes[pi] = 'none'; });
+  return { modes, mistakes: mistakes.sort((a, b) => a.s - b.s), decoys: decoys.sort((a, b) => a.s - b.s) };
+}
+
+const NUM = ['zero', 'one', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX'];
+export function directions(mode, n) {
+  if (mode === 'fix') return `This paragraph has ${n === 1 ? 'one mistake' : `${n} mistakes`}. Click in the paragraph and type to fix ${n === 1 ? 'it' : 'them'}.`;
+  if (mode === 'dropdown') return 'Choose the correct word or phrase from each drop-down menu to correctly complete the paragraph.';
+  if (mode === 'hot') return `Select the ${NUM[n] || n} underlined part${n === 1 ? '' : 's'} of the paragraph that should be revised to correct errors.`;
+  return '';
+}
+
+// Build the student-facing questions from the passage.
+export function passageQuestions(a) {
+  const p = a.proof; if (!p || !a.passage.trim()) return [];
+  const ranges = paraRanges(a.passage); const out = [];
+  ranges.forEach((r, pi) => {
+    const mode = (p.modes || {})[pi] || 'none'; if (mode === 'none') return;
+    const ms = p.mistakes.filter(m => m.s >= r.s && m.e <= r.e).map(m => ({ ...m, s: m.s - r.s, e: m.e - r.s }));
+    if (!ms.length) return;
+    const ds = (p.decoys || []).filter(d => d.s >= r.s && d.e <= r.e).map(d => ({ s: d.s - r.s, e: d.e - r.s }));
+    const custom = (p.prompts || {})[pi];
+    out.push({ id: 'p' + pi, type: 'p' + mode, para: pi, text: a.passage.slice(r.s, r.e), mistakes: ms, decoys: ds,
+      prompt: custom || directions(mode, ms.length), points: ms.length, standard: p.standard || '', dok: p.dok || '' });
+  });
+  return out;
+}
+
+// Underlined choices for a hot paragraph, in reading order: [{s,e,shown,bad}]
+export function hotSpans(q) {
+  return [...q.mistakes.map(m => ({ s: m.s, e: m.e, shown: m.wrong, bad: true })), ...q.decoys.map(d => ({ s: d.s, e: d.e, shown: q.text.slice(d.s, d.e), bad: false }))].sort((a, b) => a.s - b.s);
 }

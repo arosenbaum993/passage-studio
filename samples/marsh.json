@@ -97,7 +97,89 @@
  "updated": 1,
  "proof": {
   "on": true,
-  "count": 5,
+  "mistakes": [
+   {
+    "s": 42,
+    "e": 53,
+    "wrong": "floods, the",
+    "cat": "syntax",
+    "alts": [
+     "floods; the"
+    ]
+   },
+   {
+    "s": 109,
+    "e": 115,
+    "wrong": "slow",
+    "cat": "grammar",
+    "alts": []
+   },
+   {
+    "s": 231,
+    "e": 236,
+    "wrong": "thier",
+    "options": [
+     "thier",
+     "there",
+     "they're"
+    ],
+    "cat": "usage",
+    "alts": []
+   },
+   {
+    "s": 292,
+    "e": 301,
+    "wrong": "carefuly",
+    "options": [
+     "carefuly",
+     "careful",
+     "more careful"
+    ],
+    "cat": "grammar",
+    "alts": []
+   },
+   {
+    "s": 444,
+    "e": 450,
+    "wrong": "they're.",
+    "cat": "usage",
+    "alts": []
+   },
+   {
+    "s": 504,
+    "e": 507,
+    "wrong": "is",
+    "cat": "grammar",
+    "alts": []
+   }
+  ],
+  "decoys": [
+   {
+    "s": 396,
+    "e": 397
+   },
+   {
+    "s": 459,
+    "e": 465
+   },
+   {
+    "s": 521,
+    "e": 523
+   }
+  ],
+  "modes": {
+   "0": "fix",
+   "1": "dropdown",
+   "2": "hot"
+  },
+  "prompts": {},
+  "perPara": 2,
+  "decoyCount": 3,
+  "useModes": {
+   "fix": true,
+   "dropdown": true,
+   "hot": true
+  },
   "cats": {
    "spelling": true,
    "usage": true,
@@ -105,46 +187,7 @@
    "syntax": true,
    "punct": true
   },
-  "prompt": "Find and fix the mistakes in the passage.",
   "standard": "ELAGSE6L1",
-  "dok": "1",
-  "showCount": true,
-  "mistakes": [
-   {
-    "s": 35,
-    "e": 41,
-    "wrong": "darien",
-    "cat": "punct",
-    "alts": []
-   },
-   {
-    "s": 231,
-    "e": 244,
-    "wrong": "there burrows",
-    "cat": "usage",
-    "alts": []
-   },
-   {
-    "s": 314,
-    "e": 323,
-    "wrong": "shallows",
-    "cat": "punct",
-    "alts": []
-   },
-   {
-    "s": 422,
-    "e": 427,
-    "wrong": "yung",
-    "cat": "spelling",
-    "alts": []
-   },
-   {
-    "s": 499,
-    "e": 513,
-    "wrong": "they is large",
-    "cat": "grammar",
-    "alts": []
-   }
-  ]
+  "dok": "2"
  }
 }
