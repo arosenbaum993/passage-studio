@@ -91,18 +91,60 @@
    "standard": "ELAGSE6L4",
    "dok": "1",
    "points": 1
-  },
-  {
-   "id": "i6",
-   "type": "fixit",
-   "prompt": "Find and fix the mistakes.",
-   "text": "The fiddler crabs {{waves=>wave}} one claw. {{There=>Their}} burrows are in the mud.",
-   "showCount": true,
-   "standard": "ELAGSE6L1",
-   "dok": "1",
-   "points": 2
   }
  ],
  "versions": {},
- "updated": 1
+ "updated": 1,
+ "proof": {
+  "on": true,
+  "count": 5,
+  "cats": {
+   "spelling": true,
+   "usage": true,
+   "grammar": true,
+   "syntax": true,
+   "punct": true
+  },
+  "prompt": "Find and fix the mistakes in the passage.",
+  "standard": "ELAGSE6L1",
+  "dok": "1",
+  "showCount": true,
+  "mistakes": [
+   {
+    "s": 35,
+    "e": 41,
+    "wrong": "darien",
+    "cat": "punct",
+    "alts": []
+   },
+   {
+    "s": 231,
+    "e": 244,
+    "wrong": "there burrows",
+    "cat": "usage",
+    "alts": []
+   },
+   {
+    "s": 314,
+    "e": 323,
+    "wrong": "shallows",
+    "cat": "punct",
+    "alts": []
+   },
+   {
+    "s": 422,
+    "e": 427,
+    "wrong": "yung",
+    "cat": "spelling",
+    "alts": []
+   },
+   {
+    "s": 499,
+    "e": 513,
+    "wrong": "they is large",
+    "cat": "grammar",
+    "alts": []
+   }
+  ]
+ }
 }

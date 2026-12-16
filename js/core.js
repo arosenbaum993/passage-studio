@@ -1,4 +1,6 @@
 // Passage Studio core: data model, encoding, parsing, scoring.
+import { newProof, applyMistakes, tokenize, scoreProof, applyEdits } from './proof.js';
+
 // No backend. Activities live in the teacher's browser (localStorage) and
 // travel to students inside the link. Student results travel back as a code.
 
@@ -8,7 +10,8 @@ export const TYPES = {
   order:    { label: 'Drag: put in order', icon: '⇅' },
   sort:     { label: 'Drag: sort into groups', icon: '▦' },
   match:    { label: 'Drag: match pairs', icon: '⇄' },
-  fixit:    { label: 'Find and fix', icon: '✓' },
+  fixit:    { label: 'Find and fix (short excerpt)', icon: '✓' },
+  proof:    { label: 'Proofread the passage', icon: '✓' },
 };
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
@@ -22,6 +25,7 @@ export function newActivity() {
     passage: '',
     settings: { numberParagraphs: true, allowCheck: true, showAnswers: false, showScore: true, partialCredit: true },
     items: [],
+    proof: newProof(),
     versions: {},
     updated: Date.now(),
   };
@@ -136,6 +140,7 @@ export function emptyResponse(item) {
     case 'hottext': return [];
     case 'order': case 'sort': case 'match': return dragModel(item).cards.map(() => -1);
     case 'fixit': return {};
+    case 'proof': return [];
   }
 }
 
@@ -185,9 +190,22 @@ export function scoreItem(item, r) {
       });
       return finish(Math.max(0, fixed - broke), planted, parts);
     }
+    case 'proof': {
+      const pt = tokenize(applyMistakes(item.text, item.mistakes)).map(t => t.t);
+      const res = scoreProof(item.text, item.mistakes, applyEdits(pt, r));
+      return { frac: res.frac, full: res.frac === 1, parts: [], proof: res };
+    }
   }
   return finish(0, 1, []);
 }
+
+// The passage proofreading task, when it's on, is question 1.
+export function proofItem(a) {
+  const p = a.proof;
+  if (!p || !p.on || !p.mistakes || !p.mistakes.length || !a.passage.trim()) return null;
+  return { id: 'proof', type: 'proof', prompt: p.prompt || 'Find and fix the mistakes in the passage.', text: a.passage, mistakes: p.mistakes, points: p.mistakes.length, standard: p.standard || '', dok: p.dok || '', showCount: p.showCount !== false };
+}
+export function allItems(a) { const p = proofItem(a); return p ? [p, ...a.items] : a.items.slice(); }
 
 function finish(n, d, parts) {
   const frac = d > 0 ? Math.min(1, n / d) : 0;
@@ -201,7 +219,7 @@ export function pointsEarned(activity, item, r) {
 }
 
 export function totalPoints(activity) {
-  return activity.items.reduce((a, it) => a + (Number(it.points) || 1), 0);
+  return allItems(activity).reduce((a, it) => a + (Number(it.points) || 1), 0);
 }
 
 // ---------- encoding ----------
@@ -233,7 +251,7 @@ export async function unpack(str) {
 
 // What students receive (no teacher-only fields).
 export function publicActivity(a) {
-  return { v: 1, title: a.title, passageTitle: a.passageTitle, author: a.author, passage: a.passage, settings: a.settings, items: a.items };
+  return { v: 1, title: a.title, passageTitle: a.passageTitle, author: a.author, passage: a.passage, settings: a.settings, proof: a.proof, items: a.items };
 }
 
 // Short fingerprint so results codes can be matched to the version a student took.

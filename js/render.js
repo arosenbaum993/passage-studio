@@ -1,4 +1,5 @@
 // Shared item rendering for the student page and the editor preview.
+import { CATS } from './proof.js';
 import { parseDropdown, parseHottext, parseFixit, dragModel, scoreItem, emptyResponse, shuffle, esc } from './core.js';
 
 // state: { r, seed, checked, revealed }  onChange(newR)
@@ -8,7 +9,7 @@ export function renderItem(el, item, state, onChange) {
   if (state.r == null) state.r = emptyResponse(item);
   if (!state.seed) state.seed = Math.floor(Math.random() * 1e9);
   const score = (state.checked || state.revealed) ? scoreItem(item, state.r) : null;
-  const fns = { dropdown, hottext, order: drag, sort: drag, match: drag, fixit };
+  const fns = { dropdown, hottext, order: drag, sort: drag, match: drag, fixit, proof: proofPanel };
   fns[item.type](el, item, state, onChange, score);
 }
 
@@ -43,7 +44,7 @@ function hottext(el, item, state, onChange, score) {
   const note = document.createElement('p'); note.className = 'hint';
   note.textContent = max === 1 ? 'Select one.' : `Select ${max}.`;
   el.appendChild(note);
-  const wrap = document.createElement('div'); wrap.className = 'ht-text';
+  const wrap = document.createElement('div'); wrap.className = 'ht-text ' + (item.look === 'underline' ? 'u' : item.look === 'plain' ? 'plain' : '');
   parts.forEach(p => {
     if (p.t === 'text') { appendText(wrap, p.v); return; }
     const s = spans[p.i];
@@ -177,6 +178,21 @@ function fixit(el, item, state, onChange, score) {
   el.appendChild(wrap);
 }
 
+// The passage itself is the editing surface (see student.js); this panel holds the instructions and feedback.
+function proofPanel(el, item, state, onChange, score) {
+  const n = item.mistakes.length;
+  el.innerHTML = `<p class="hint">Click in the passage and type to fix each mistake, just like in a document. Words you change turn red.</p>
+    ${item.showCount !== false ? `<p class="proof-count"><strong>${n} mistake${n === 1 ? '' : 's'}</strong> to find</p>` : ''}`;
+  if (score && score.proof) {
+    const p = score.proof;
+    const d = document.createElement('div'); d.className = 'proof-sum';
+    d.innerHTML = `<div><span class="dot ok"></span> Fixed: <strong>${p.fixed} of ${p.total}</strong></div>
+      <div><span class="dot bad"></span> Still wrong: <strong>${p.total - p.fixed}</strong></div>
+      ${p.introduced ? `<div><span class="dot extra"></span> Changes that made something wrong: <strong>${p.introduced}</strong></div>` : ''}`;
+    el.appendChild(d);
+  }
+}
+
 function appendText(parent, s) {
   const lines = s.split('\n');
   lines.forEach((ln, i) => { if (i) parent.appendChild(document.createElement('br')); if (ln) parent.appendChild(document.createTextNode(ln)); });
@@ -191,6 +207,7 @@ export function answerKey(item) {
     case 'sort': return item.groups.map(g => `${g.name}: ${g.cards.filter(Boolean).join('; ')}`).concat((item.extras || []).filter(Boolean).length ? [`Not used: ${item.extras.filter(Boolean).join('; ')}`] : []);
     case 'match': return item.pairs.map(p => `${p.left} → ${p.right}`);
     case 'fixit': return parseFixit(item.text).filter(t => t.planted).map(t => `${t.shown} → ${t.correct}`);
+    case 'proof': return [...item.mistakes].sort((a, b) => a.s - b.s).map(m => `${CATS[m.cat]?.label || 'Custom'}: "${m.wrong}" → "${item.text.slice(m.s, m.e)}"${m.alts && m.alts.length ? ` (also accepted: ${m.alts.join(' / ')})` : ''}`);
   }
   return [];
 }
